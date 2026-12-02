@@ -42,7 +42,6 @@ impl Default for GameState {
     }
 }
 
-// Need to impl Ord.
 #[derive(Copy, Clone, PartialEq, Eq)]
 struct Eval {
     depth: u8, // How many moovs ahead have been used to get eval.
@@ -87,7 +86,6 @@ enum Fork {
     Leaf(BoardState),
 }
 
-// Need to be able to store data about braches for tree.
 struct Branch {
     moovs: MoovList,
     ratings: Vec<Rating>,
@@ -272,8 +270,6 @@ pub fn dw_analysis(
     Ok((best_moov, eval))
 }
 
-// TODO: Rank as best first for whos turn it is, not just white.
-// Or choose last elem when black is turn to play.
 fn sort_ratings(ratings: &mut Vec<Rating>, turn: Color) {
     match turn {
         Color::White => ratings.sort_by_key(|r| r.rating),
@@ -282,6 +278,8 @@ fn sort_ratings(ratings: &mut Vec<Rating>, turn: Color) {
 }
 
 // Static evaluation.
+// TODO: See if this can be updateable by single moov to change state.
+// This may allow for faster compute.
 // TODO: Add checkmate knowledge.
 // This also neds to know how to determine if mate is escapable to
 // calculate mate in x, or break out of mate eval.
@@ -316,12 +314,6 @@ fn count_material(state: &BoardState) -> f32 {
         - state.get_bb(PieceType::Queen, Color::Black).how_many() as f32;
     let k: f32 = state.get_bb(PieceType::King, Color::White).how_many() as f32
         - state.get_bb(PieceType::King, Color::Black).how_many() as f32;
-
-    // let p = p as f32;
-    // let n = n as f32;
-    // let b = b as f32;
-    // let r = r as f32;
-    // let q = q as f32;
 
     1.0 * p + 3.0 * n + 3.0 * b + 5.0 * r + 9.0 * q + 1000.0 * k
 }
