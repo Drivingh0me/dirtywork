@@ -13,7 +13,11 @@ use crate::error::{Result, Error};
 
 use std::cmp::{Ordering, Reverse};
 
-// This  might not be necessary. Try only using BoardState.
+// TODO: Modify GameState.
+// Reduce this to a boardstate and a hashmap of previous positions and counter
+// for 50 moov rule. Do not hash before pawn moov because that prooves that
+// the positions is not a repeat. Reset the hashvec, 50 moov counter  and
+// boards vec every time a pawn is pushed.
 pub struct GameState {
     haswon: Option<Color>,
     incheck: bool,
@@ -42,6 +46,9 @@ impl Default for GameState {
     }
 }
 
+const NO_MATE: i8 = i8::MIN; // This should be -128.
+const MAX_DEPTH: u8 = u8::MAX; // Should be 255.
+
 #[derive(Copy, Clone, PartialEq, Eq)]
 struct Eval {
     depth: u8, // How many moovs ahead have been used to get eval.
@@ -52,8 +59,8 @@ struct Eval {
 
 impl Ord for Eval {
     fn cmp(&self, other: &Self) -> Ordering {
-        if self.mate != -128
-            || other.mate != -128 {
+        if self.mate != NO_MATE
+            || other.mate != NO_MATE {
             return self.mate.cmp(&other.mate);
         }
 
@@ -69,11 +76,11 @@ impl PartialOrd for Eval {
 
 impl Eval {
     fn new(eval: i16, depth: u8) -> Self {
-        Self { depth: depth, eval: eval, mate: -128 }
+        Self { depth: depth, eval: eval, mate: NO_MATE }
     }
 
     fn update(&mut self, val: Eval) {
-        if self.depth < 254 {
+        if self.depth < MAX_DEPTH {
             self.depth += 1;
         }
         self.eval = val.eval;
