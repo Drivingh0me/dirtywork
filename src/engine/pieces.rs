@@ -48,7 +48,6 @@ impl PieceType {
     ];
 }
 
-// Make a movelist that is stack alocated and can hold up to 256 moves.
 pub(crate) struct MoovList {
     moovs: [Moov; 256],
     len: u8, // Length of the array.

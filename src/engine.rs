@@ -88,16 +88,29 @@ impl Eval {
     }
 }
 
-enum Fork {
-    Branches(Vec<Branch>),
-    Leaf(BoardState),
+struct History {
+    extensions: u16, // Mow many times extend has been called on this branch.
+    state: u8, // First bit is if in trimmed state.
+}
+
+// TODO:Use a single arena/heap alocation for all branches and trim when
+// the size hits the user set max. Limit all allocations so that everything
+// is fast. Keep track of a list of freed indexes that can be used.
+enum Fork { // If branches, I have branches, if leaf, I am leaf.
+    // If two parents lead to same child, colapse to link to same child.
+    Branches(Vec<usize>), // usize is the index in arena of the child branch.
+    Leaf(usize), // usize is the index of the leaf's boardstate in the 
+    // arena of leafs. Can add two more "words" to this and keep the same size
+    // for the enum.
 }
 
 struct Branch {
-    moovs: MoovList,
-    ratings: Vec<Rating>,
+    moov: Moov, // The moov that made this branch.
     children: Fork,
     turn: Color,
+    ancestry: History,
+    top_fork: Eval,
+    bottom_fork: Eval,
 }
 
 impl Branch {
@@ -128,46 +141,60 @@ impl Branch {
                 // Extend top branches.
                 let mut last: usize = 0;
                 let limit: u8 = 7;
-                if self.moovs.len() < limit {
-                    last = self.moovs.len() as usize;
+                if branches.len() < limit {
+                    last = branches.len() as usize;
                 } else {
-                    last = (limit + self.moovs.len() / 3) as usize;
+                    last = (limit - (limit / 3) + branches.len() / 3) as usize;
                 }
 
                 let top_branches = 0..last;
                 for branch in top_branches {
-                    self.ratings
-                        .get_mut(branch)
-                        .expect("branch should be in ratings")
-                        .set(branches[branch].extend(magic));
+                    let mut val = branches.get_mut(branch).extend(magic);
+
+                    // self.ratings
+                    //     .get_mut(branch)
+                    //     .expect("branch should be in ratings")
+                    //     .set(branches[branch].extend(magic));
+
+                    if val > self.top_fork {
+                        self.top_fork = val;
+                    }
+
+                    if val < self.bottom_fork {
+                        self.bottom_fork = val;
+                    }
                 }
             },
             Fork::Leaf(leaf) => {
                 // Create new branches and rank them.
-                let mut child_branches: Vec<Branch> = Vec::
-                    with_capacity(self.moovs.len() as usize);
+                let moovs = leaf.moovs(); // Get moovlist of all legal moovs.
+                let moov_count = moovs.len();
+                let mut child_branches: Vec<usize> = Vec::
+                    with_capacity(moov_count as usize);
 
-                for branch_moov in 0..self.moovs.len() {
-                    child_branches.push(Branch::new(
-                        &leaf.from_moov(self.moovs.get(branch_moov as usize)),
-                        // This may not be indexing fresh ratings correctly?
-                        &mut self.ratings
-                            .get_mut(branch_moov as usize)
-                            .expect("leaf branch should be in ratings")
-                            .rating,
-                        magic
-                    ));
+                for branch_moov in 0..moov_count {
+                    let index = append_branch(
+                        branches,
+                        moovs[branch_moov]
+                    );
+                    child_branches.push(index);
+                    // child_branches.push(Branch::new(
+                    //     &leaf.from_moov(self.moovs.get(branch_moov as usize)),
+                    //     // This may not be indexing fresh ratings correctly?
+                    //     &mut self.ratings
+                    //         .get_mut(branch_moov as usize)
+                    //         .expect("leaf branch should be in ratings")
+                    //         .rating,
+                    //     magic
+                    // ));
                 }
                 self.children = Fork::Branches(child_branches);
             },
         }
-        sort_ratings(&mut self.ratings, self.turn);
+        sort_ratings(&mut self.children, self.turn);
 
         // Return top eval
-        self.ratings
-            .get(0)
-            .expect("There should be at least one rating")
-            .rating
+        self.top_fork
     }
 }
 
@@ -189,10 +216,6 @@ impl Rating {
     fn set(&mut self, val: Eval) {
         self.rating = val;
     }
-
-    // fn update(eval: Eval, index: u8) -> Self {
-    //     Self { eval: eval, index: index }
-    // }
 }
 
 // Need to make this continuously return according to UCI standard, and can
@@ -350,6 +373,7 @@ fn measure_control(state: &BoardState, magic: &Magic) -> f32 {
     white_control / black_control
 }
 
+// Move this to piece or boards.
 pub fn get_piece_coords(
     board: &BoardState,
     piece: PieceType,
