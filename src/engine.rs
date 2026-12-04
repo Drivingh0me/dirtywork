@@ -3,7 +3,7 @@ mod magic;
 mod pieces;
 
 pub use magic::{initialize_magic, search_magic};
-pub use boards::{BitBoard, BoardState};
+pub use boards::{BitBoard, BoardState, get_piece_coords};
 pub use pieces::{PieceType, Color};
 use crate::engine::magic::Magic;
 use crate::engine::pieces::{Moov, MoovList};
@@ -49,6 +49,9 @@ impl Default for GameState {
 const NO_MATE: i8 = i8::MIN; // This should be -128.
 const MAX_DEPTH: u8 = u8::MAX; // Should be 255.
 
+// Limit of how many top branches will be extended if memory is full.
+const BRANCH_LIMIT: u8 = 7;
+
 #[derive(Copy, Clone, PartialEq, Eq)]
 struct Eval {
     depth: u8, // How many moovs ahead have been used to get eval.
@@ -90,18 +93,14 @@ impl Eval {
 
 struct History {
     extensions: u16, // Mow many times extend has been called on this branch.
-    state: u8, // First bit is if in trimmed state.
+    state: u8, // First bit is if in trimmed state. second byte is if root.
 }
 
-// TODO:Use a single arena/heap alocation for all branches and trim when
-// the size hits the user set max. Limit all allocations so that everything
-// is fast. Keep track of a list of freed indexes that can be used.
-enum Fork { // If branches, I have branches, if leaf, I am leaf.
+enum Fork {
     // If two parents lead to same child, colapse to link to same child.
-    Branches(Vec<usize>), // usize is the index in arena of the child branch.
-    Leaf(usize), // usize is the index of the leaf's boardstate in the 
-    // arena of leafs. Can add two more "words" to this and keep the same size
-    // for the enum.
+    // usize is index of first child and u8 is number of children.
+    Branches(usize, u8),
+    Leaf(usize), // usize is the index of the leaf's boardstate.
 }
 
 struct Branch {
@@ -139,22 +138,14 @@ impl Branch {
         match &mut self.children {
             Fork::Branches(branches) => {
                 // Extend top branches.
-                let mut last: usize = 0;
-                let limit: u8 = 7;
-                if branches.len() < limit {
-                    last = branches.len() as usize;
-                } else {
-                    last = (limit - (limit / 3) + branches.len() / 3) as usize;
-                }
+                // If root or seed, extend all branches.
+                // If memory not full, extend all branches.
+                // If memory full, only extend top limit branches.
+                let last = branches.len().min(BRANCH_LIMIT as usize);
 
                 let top_branches = 0..last;
                 for branch in top_branches {
                     let mut val = branches.get_mut(branch).extend(magic);
-
-                    // self.ratings
-                    //     .get_mut(branch)
-                    //     .expect("branch should be in ratings")
-                    //     .set(branches[branch].extend(magic));
 
                     if val > self.top_fork {
                         self.top_fork = val;
@@ -167,10 +158,14 @@ impl Branch {
             },
             Fork::Leaf(leaf) => {
                 // Create new branches and rank them.
-                let moovs = leaf.moovs(); // Get moovlist of all legal moovs.
+                // Get moovList of all legal moovs.
+                let moovs = leaf.moovs();
                 let moov_count = moovs.len();
                 let mut child_branches: Vec<usize> = Vec::
                     with_capacity(moov_count as usize);
+
+                // If a branch matches a previously created branch,
+                // Match the branch (children) to converge branches.
 
                 for branch_moov in 0..moov_count {
                     let index = append_branch(
@@ -178,23 +173,18 @@ impl Branch {
                         moovs[branch_moov]
                     );
                     child_branches.push(index);
-                    // child_branches.push(Branch::new(
-                    //     &leaf.from_moov(self.moovs.get(branch_moov as usize)),
-                    //     // This may not be indexing fresh ratings correctly?
-                    //     &mut self.ratings
-                    //         .get_mut(branch_moov as usize)
-                    //         .expect("leaf branch should be in ratings")
-                    //         .rating,
-                    //     magic
-                    // ));
                 }
                 self.children = Fork::Branches(child_branches);
             },
         }
         sort_ratings(&mut self.children, self.turn);
 
-        // Return top eval
         self.top_fork
+    }
+
+    /// Store state in acestry and free children.
+    fn prune(mut self) {
+        // Store current info in ancestry and free all children.
     }
 }
 
@@ -218,12 +208,62 @@ impl Rating {
     }
 }
 
+struct Tree {
+    // Memory in MB.
+    max_memory: usize,
+    // Branches are filled contiguously.
+    // Once full, the lowest branches are pruned and the space is replaced
+    // by a branch of equal or smaller size (multiple branches may need to
+    // be pruned).
+    // Once 80% of branches are empty type, branches are compacted to
+    // a contiguous state again and new branches can be simple appended.
+    branches: Vec<Branch>,
+    // Leaf BoardStates are filled contiguously and are arbitrarily
+    // replaced as necessary.
+    leafs: Vec<BoardState>,
+}
+
+impl Tree {
+    /// Forms a new tree from a seed BoardState.
+    fn establish(board: BoardState, memory: usize) -> Self {
+        // Use this to keep memory of branches and how search proceeds.
+        let branch_size = std::mem::size_of::<Branch>();
+        let leaf_size = std::mem::size_of::<BoardState>();
+
+        // branches and leafs should both scale the same, since
+        // x^n scales the same as the polynomial x^n + x^n-1 + x^n-2...
+        // Assume that there are the same number of leafs and branches
+        // at a given point.
+        let size = branch_size + leaf_size;
+        let count = memory * 1_000_000 / size;
+
+        let branches = Vec::<Branch>::with_capacity(count);
+        let leafs = Vec::<BitBoard>::with_capacity(count);
+
+        Self {
+            max_memory: memory,
+            branches: branches,
+            leafs: leafs,
+        }
+    }
+
+    /// Extends the search tree deeper.
+    fn extend(&mut self) {
+        //
+    }
+
+    // Checks if the tree has filled the memory it alocated.
+    fn full(&self) -> bool {
+        //
+    }
+}
+
 // Need to make this continuously return according to UCI standard, and can
 // stop. Make it return depth, score, etc  that can be parsed to
 // form a UCI standard stdout through UI.
-pub fn dw_analysis(
+pub fn analysis(
     state: &GameState,
-    depth: usize,
+    memory: usize,
     magic: &Magic,
 ) -> Result<(BoardState, f32)> {
     println!("thinking...");
@@ -236,41 +276,15 @@ pub fn dw_analysis(
     // This is the trunk of the tree.
     let fundamental_moovs = pieces::legal_moovs(&board_state, &magic);
 
-    let mut top_moov = Moov::new();
-
-    // Use this to keep memory of branches and how search proceeds.
-    // Maybe trim to top 64 most likely instead of full MoovList.
-    let mut tree = Vec::<Branch>::new();
-    let mut fundamental_ratings = Vec::<Rating>::new();
-
-    for i in 0..fundamental_moovs.len() {
-        fundamental_ratings.push(Rating::new(i as usize, 0));
-    }
-
-    // Get initial rating for all moovs.
-    for i in 0..fundamental_moovs.len() {
-        // Need to use this as a state, and recursively call tree
-        // traversal to deepen select branches.
-        tree.push(Branch::new(
-            &board_state.from_moov(fundamental_moovs.get(i as usize)),
-            &mut fundamental_ratings.get_mut(i as usize)
-                .expect("ratings should be size of fundamentals")
-                .rating,
-            magic
-        ));
-    }
-
-    sort_ratings(&mut fundamental_ratings, board_state.turn());
+    // Establish whole tree from seed.
+    let tree = Tree::establish(&board_state);
 
     // Extend branches while memory lasts.
-    for i in 0..depth {
-        for i in 0..fundamental_moovs.len() {
-            let x = fundamental_ratings[i as usize].index;
-            fundamental_ratings[i as usize]
-                .set(tree[x as usize]
-                    .extend(&magic));
+    loop {
+        if tree.full {
+            break;
         }
-        sort_ratings(&mut fundamental_ratings, board_state.turn());
+        tree.extend();
     }
 
     println!("fundamentals are:");
@@ -279,22 +293,11 @@ pub fn dw_analysis(
         println!("{}", moov.string());
     }
 
-    top_moov = fundamental_moovs.get(
-        fundamental_ratings
-            .get(0)
-            .expect("idk man")
-        .index as usize
-    );
+    let (top_moov, eval) = tree.top_moov();
 
     println!("top move is: {}", top_moov.string());
 
     let best_moov = board_state.from_moov(top_moov);
-
-    let eval = fundamental_ratings
-        .get(0)
-        .expect("mcflubber")
-        .rating
-        .eval as f32;
 
     println!("ran analysis!");
     Ok((best_moov, eval))
@@ -332,18 +335,35 @@ fn evaluate_pos(state: &BoardState, magic: &Magic) -> Eval {
 }
 
 fn count_material(state: &BoardState) -> f32 {
-    let p: f32 = state.get_bb(PieceType::Pawn, Color::White).how_many() as f32
-        - state.get_bb(PieceType::Pawn, Color::Black).how_many() as f32;
-    let n: f32 = state.get_bb(PieceType::Knight, Color::White).how_many() as f32
-        - state.get_bb(PieceType::Knight, Color::Black).how_many() as f32;
-    let b: f32 = state.get_bb(PieceType::Bishop, Color::White).how_many() as f32
-        - state.get_bb(PieceType::Bishop, Color::Black).how_many() as f32;
-    let r: f32 = state.get_bb(PieceType::Rook, Color::White).how_many() as f32
-        - state.get_bb(PieceType::Rook, Color::Black).how_many() as f32;
-    let q: f32 = state.get_bb(PieceType::Queen, Color::White).how_many() as f32
-        - state.get_bb(PieceType::Queen, Color::Black).how_many() as f32;
-    let k: f32 = state.get_bb(PieceType::King, Color::White).how_many() as f32
-        - state.get_bb(PieceType::King, Color::Black).how_many() as f32;
+    let p: f32 = state.get_bb(
+        PieceType::Pawn, Color::White).how_many() as f32
+        - state.get_bb(
+        PieceType::Pawn, Color::Black).how_many() as f32;
+
+    let n: f32 = state.get_bb(
+        PieceType::Knight, Color::White).how_many() as f32
+        - state.get_bb(
+        PieceType::Knight, Color::Black).how_many() as f32;
+
+    let b: f32 = state.get_bb(
+        PieceType::Bishop, Color::White).how_many() as f32
+        - state.get_bb(
+        PieceType::Bishop, Color::Black).how_many() as f32;
+
+    let r: f32 = state.get_bb(
+        PieceType::Rook, Color::White).how_many() as f32
+        - state.get_bb(
+        PieceType::Rook, Color::Black).how_many() as f32;
+
+    let q: f32 = state.get_bb(
+        PieceType::Queen, Color::White).how_many() as f32
+        - state.get_bb(
+        PieceType::Queen, Color::Black).how_many() as f32;
+
+    let k: f32 = state.get_bb(
+        PieceType::King, Color::White).how_many() as f32
+        - state.get_bb(
+        PieceType::King, Color::Black).how_many() as f32;
 
     1.0 * p + 3.0 * n + 3.0 * b + 5.0 * r + 9.0 * q + 1000.0 * k
 }
@@ -371,35 +391,6 @@ fn measure_control(state: &BoardState, magic: &Magic) -> f32 {
     let black_control = black_moovs.len() as f32;
 
     white_control / black_control
-}
-
-// Move this to piece or boards.
-pub fn get_piece_coords(
-    board: &BoardState,
-    piece: PieceType,
-    color: Color
-) -> Vec<(u8, u8)> {
-    let bitboard = board.get_bb(piece, color);
-
-    let mut pieces = Vec::new();
-    let mut bb = bitboard.bits;
-
-    //=========================================================================
-    // AI generated, verified.
-    while bb != 0 {
-        // Get the index of the lowest set bit (0-63)
-        let square = bb.trailing_zeros() as u8;
-
-        // Convert index to coordinates (file and rank)
-        let file = square % 8;
-        let rank = square / 8;
-        pieces.push((file, rank));
-        // Clear the lowest set bit
-        bb &= bb - 1;
-    }
-    //=========================================================================
-
-    pieces
 }
 
 #[cfg(test)]

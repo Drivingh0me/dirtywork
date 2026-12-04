@@ -515,3 +515,31 @@ mod tests {
         assert_eq!(LongNotation.string, "a2");
     }
 }
+
+pub(crate) fn get_piece_coords(
+    board: &BoardState,
+    piece: PieceType,
+    color: Color
+) -> Vec<(u8, u8)> {
+    let bitboard = board.get_bb(piece, color);
+
+    let mut pieces = Vec::new();
+    let mut bb = bitboard.bits;
+
+    //=========================================================================
+    // AI generated, verified.
+    while bb != 0 {
+        // Get the index of the lowest set bit (0-63)
+        let square = bb.trailing_zeros() as u8;
+
+        // Convert index to coordinates (file and rank)
+        let file = square % 8;
+        let rank = square / 8;
+        pieces.push((file, rank));
+        // Clear the lowest set bit
+        bb &= bb - 1;
+    }
+    //=========================================================================
+
+    pieces
+}

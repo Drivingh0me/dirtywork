@@ -17,10 +17,10 @@ use crate::error::Result;
         to analyze positions.")]
 pub struct Args {
     // Not sure this is useful.
-    #[arg(short,
-        help = "Runs the app in verbose mode",
-        action = clap::ArgAction::SetTrue)]
-    pub verbose: bool,
+    // #[arg(short,
+    //     help = "Runs the app in verbose mode",
+    //     action = clap::ArgAction::SetTrue)]
+    // pub verbose: bool,
 
     #[arg(short,
         help = "Runs the app as an interactive chess game",
@@ -37,9 +37,9 @@ pub struct Args {
 
     // Max memory in MB the engine can use.
     #[arg(short,
-        help = "Sets the max memory the ap can use",
+        help = "Sets the max memory the app can use",
         default_value_t = 512)]
-    pub memory: u32,
+    pub memory: usize,
 
     /// Enters debug mode
     #[arg(short,
@@ -49,10 +49,10 @@ pub struct Args {
     pub debug: bool,
 
     // Engine depth.
-    #[arg(short,
-        help = "Sets the engine max depth to look",
-        default_value_t = 3)]
-    pub int: usize,
+    // #[arg(short,
+    //     help = "Sets the engine max depth to look",
+    //     default_value_t = 3)]
+    // pub int: usize,
 }
 
 pub fn get_args() -> Result<Args>
