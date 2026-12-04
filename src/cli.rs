@@ -3,10 +3,8 @@ use clap::Parser;
 
 use crate::error::Result;
 
-// TODO: Add arg for testing if a number is a magic number on square
+// TODO: Add arg for searching for n-1 fancy magic number on square
 //       for a piece.
-// TODO: Add arg for searching for bit-1 magic numbers wither by piece and 
-//       square or by random.
 
 #[derive(Parser, Debug)]
 #[command(arg_required_else_help = false,
@@ -16,12 +14,6 @@ use crate::error::Result;
     long_about = "dirtywork uses brute force and intuition strategies\
         to analyze positions.")]
 pub struct Args {
-    // Not sure this is useful.
-    // #[arg(short,
-    //     help = "Runs the app in verbose mode",
-    //     action = clap::ArgAction::SetTrue)]
-    // pub verbose: bool,
-
     #[arg(short,
         help = "Runs the app as an interactive chess game",
         action = clap::ArgAction::SetTrue)]
@@ -48,11 +40,11 @@ pub struct Args {
         action = clap::ArgAction::SetTrue)]
     pub debug: bool,
 
-    // Engine depth.
+    // Engine think time.
     // #[arg(short,
-    //     help = "Sets the engine max depth to look",
-    //     default_value_t = 3)]
-    // pub int: usize,
+    //     help = "Sets the engine max think time in ms.",
+    //     default_value_t = 1_000)]
+    // pub think: usize,
 }
 
 pub fn get_args() -> Result<Args>

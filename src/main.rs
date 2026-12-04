@@ -26,7 +26,7 @@ fn run_app(args: cli::Args) -> Result<()> {
         println!("end time: {}", Local::now());
     } else {
         let (mut best_move, mut eval) = engine
-            ::analysis(&game, args.memory, &magic)?;
+            ::analysis(&game, args.memory, args.debug, &magic)?;
         println!("eval: {}", eval);
         ui::print_board(best_move)?;
 

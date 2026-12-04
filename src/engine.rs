@@ -56,8 +56,8 @@ const BRANCH_LIMIT: u8 = 7;
 struct Eval {
     depth: u8, // How many moovs ahead have been used to get eval.
     eval: i16, // Evaluation in centipawns.
-    mate: i8, // How many moves till forced mate, zero is mate
-    // and -128 is no mate, positive is white.
+    mate: i8, // How many moves till forced mate, zero is mate,
+              // positive is mate for white.
 }
 
 impl Ord for Eval {
@@ -93,7 +93,18 @@ impl Eval {
 
 struct History {
     extensions: u16, // Mow many times extend has been called on this branch.
-    state: u8, // First bit is if in trimmed state. second byte is if root.
+    // bits: trimmed, root.
+    state: u8,
+}
+
+impl History {
+    fn root() -> Self {
+        Self {
+            extensions: 0,
+            // Set state root bit to 1.
+            state: 0b0000_0010,
+        }
+    }
 }
 
 enum Fork {
@@ -108,29 +119,38 @@ struct Branch {
     children: Fork,
     turn: Color,
     ancestry: History,
-    top_fork: Eval,
-    bottom_fork: Eval,
+    eval: Eval,
 }
 
 impl Branch {
     fn new(leaf: &BoardState, eval: &mut Eval, magic: &Magic) -> Self {
         let moovs = pieces::legal_moovs(leaf, magic);
-        let mut ratings = Vec::with_capacity(moovs.len() as usize);
 
         // Bubble up the top eval.
         eval.update(evaluate_pos(leaf, magic));
         let depth = eval.depth;
 
-        for i in 0..moovs.len() {
-            ratings.push(Rating::new(i as usize, depth));
-        }
+        // for i in 0..moovs.len() {
+        //     ratings.push(Rating::new(i as usize, depth));
+        // }
 
         Self {
-            moovs: moovs,
-            ratings: ratings,
+            moov: moov,
             // A new branch is always one away from a leaf.
             children: Fork::Leaf(*leaf),
             turn: leaf.turn(),
+        }
+    }
+
+    fn build(
+        moov: Moov,
+        leaf: usize,
+        turn: Color,
+        acestry: History,
+        eval: Eval
+    ) -> Self {
+        Self {
+            //
         }
     }
 
@@ -177,34 +197,14 @@ impl Branch {
                 self.children = Fork::Branches(child_branches);
             },
         }
-        sort_ratings(&mut self.children, self.turn);
+        sort_branches(&mut self.children[start..end], self.turn);
 
         self.top_fork
     }
 
     /// Store state in acestry and free children.
-    fn prune(mut self) {
+    fn prune(mut self, space: usize) {
         // Store current info in ancestry and free all children.
-    }
-}
-
-// Consider impl Ord.
-#[derive(Copy, Clone)]
-struct Rating {
-    rating: Eval,
-    index: u8, // Index of moovlist that this rating describes.
-}
-
-impl Rating {
-    fn new(index: usize, depth: u8) -> Self {
-        Self {
-            rating: Eval::new(0, depth),
-            index: index as u8,
-        }
-    }
-
-    fn set(&mut self, val: Eval) {
-        self.rating = val;
     }
 }
 
@@ -221,11 +221,24 @@ struct Tree {
     // Leaf BoardStates are filled contiguously and are arbitrarily
     // replaced as necessary.
     leafs: Vec<BoardState>,
+    // Hold state, if memory is full, if search cannot proceed.
+    // bits: full,.
+    state: u8,
+    // The first children moovs of branches and leafs cannot be pruned
+    // because they are the roots.
+    // The roots are ranked in branches just like other branches.
+    children: u8,
+    seed: BoardState,
+    eval: Eval,
 }
 
 impl Tree {
     /// Forms a new tree from a seed BoardState.
-    fn establish(board: BoardState, memory: usize) -> Self {
+    fn establish(
+        board: BoardState,
+        magic: &Magic,
+        memory: usize
+    ) -> Self {
         // Use this to keep memory of branches and how search proceeds.
         let branch_size = std::mem::size_of::<Branch>();
         let leaf_size = std::mem::size_of::<BoardState>();
@@ -237,24 +250,73 @@ impl Tree {
         let size = branch_size + leaf_size;
         let count = memory * 1_000_000 / size;
 
+        // These are large, maybe make multiple smaller ones, which
+        // may also help with multithreading.
         let branches = Vec::<Branch>::with_capacity(count);
         let leafs = Vec::<BitBoard>::with_capacity(count);
+
+        // Make all of the roots from seed.
+        let roots_moovs = pieces::legal_moovs(&board, &magic);
+        let children = roots_moovs.len();
+
+        // Determine color of turn for roots.
+        let turn = board.turn().next();
+
+        for i in 0..children as usize {
+            let root_leaf = ;
+            let ancestry = History::root();
+            let moov = roots_moovs.get(i);
+
+            let root_branch = Branch::build(
+                //
+            );
+
+            branches.push(root_branch);
+            leafs.push(root_leaf);
+        }
+
+        // Sort all of the roots.
+        sort_branches(&mut branches[0..children as usize], turn);
+
+        let eval = branches
+            .get(0)
+            .expect("at least one moov can be made")
+            .eval;
 
         Self {
             max_memory: memory,
             branches: branches,
             leafs: leafs,
+            state: state,
+            children: children,
+            seed: board,
+            eval: eval,
         }
     }
 
     /// Extends the search tree deeper.
-    fn extend(&mut self) {
+    fn extend(&mut self, magic: &Magic) {
         //
     }
 
     // Checks if the tree has filled the memory it alocated.
     fn full(&self) -> bool {
-        //
+        (self.state & 0b000_0001) == 1
+    }
+
+    /// Set the state of fill for tree memeory.
+    fn set_full(&mut self, state: bool) {
+        if state {
+            self.state |= 0b0000_0001;
+        } else {
+            self.state &= 0;
+        }
+    }
+
+    // Return the top moov and eval of the position.
+    fn top_moov(&self) -> (Moov, Eval) {
+        let top = self.branches.get(0).expect("has to be at least one moov");
+        (top.moov, top.eval)
     }
 }
 
@@ -264,49 +326,45 @@ impl Tree {
 pub fn analysis(
     state: &GameState,
     memory: usize,
+    debug: bool,
     magic: &Magic,
 ) -> Result<(BoardState, f32)> {
-    println!("thinking...");
+    if debug {
+        println!("thinking...");
+    }
 
     let board_state = state
         .board
         .last()
         .expect("There should always be a last boardstate in gamestate");
 
-    // This is the trunk of the tree.
-    let fundamental_moovs = pieces::legal_moovs(&board_state, &magic);
-
     // Establish whole tree from seed.
-    let tree = Tree::establish(&board_state);
+    let tree = Tree::establish(&board_state, &magic, &memory);
 
-    // Extend branches while memory lasts.
+    // Extend branches while memory lasts and not told to stop.
     loop {
-        if tree.full {
+        if tree.full() {
             break;
         }
-        tree.extend();
-    }
-
-    println!("fundamentals are:");
-    for i in 0..fundamental_moovs.len() {
-        let moov = fundamental_moovs.get(i as usize);
-        println!("{}", moov.string());
+        tree.extend(&magic);
     }
 
     let (top_moov, eval) = tree.top_moov();
 
-    println!("top move is: {}", top_moov.string());
-
     let best_moov = board_state.from_moov(top_moov);
 
-    println!("ran analysis!");
+    if debug {
+        println!(tree.ratings_string());
+    }
+
     Ok((best_moov, eval))
 }
 
-fn sort_ratings(ratings: &mut Vec<Rating>, turn: Color) {
+/// Sorts the branch slice by eval with best moov for active color first.
+fn sort_branches(branches: &mut [Branch], turn: Color) {
     match turn {
-        Color::White => ratings.sort_by_key(|r| r.rating),
-        Color::Black => ratings.sort_by_key(|r| Reverse(r.rating)),
+        Color::White => branches.sort_by_key(|b| b.eval),
+        Color::Black => branches.sort_by_key(|b| Reverse(b.eval)),
     }
 }
 
