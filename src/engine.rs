@@ -194,18 +194,16 @@ impl Branch {
                     branches.len()
                 };
 
-                let mut val = Eval::new();
-
                 let top_branches = 0..last;
                 for branch in top_branches {
-                     branch_val = branches.get_mut(branch).extend(magic);
+                    branch_val = branches.get_mut(branch).extend(magic);
                     if branch_val > val {
                         val = branch_val;
                     }
                 }
 
                 sort_branches(&mut branches[children], self.turn);
-                self.eval = val;
+                self.eval = branches[top_child];
             },
             Fork::Leaf(leaf) => {
                 // Create new branches and rank them.
@@ -326,7 +324,20 @@ impl Tree {
 
     /// Extends the search tree deeper.
     fn extend(&mut self, magic: &Magic) {
-        //
+        // Choose a single branch to extend and get it's index.
+        let branch = self.locate();
+        // Get the children the branch will make.
+        let children = self.procreate(branch);
+        // Determine out how much space is needed for it to extend.
+        let size = children.size();
+        // Determine where in branches to free space.
+        let space = self.aquire(size);
+        // Free that space in branches.
+        self.free(space);
+        // Tell the extended branch where index is for space.
+        self.notify(branch);
+        // Write the new branches.
+        self.expand(children);
     }
 
     // Checks if the tree has filled the memory it alocated.
