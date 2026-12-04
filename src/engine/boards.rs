@@ -516,7 +516,7 @@ mod tests {
     }
 }
 
-pub(crate) fn get_piece_coords(
+pub fn get_piece_coords(
     board: &BoardState,
     piece: PieceType,
     color: Color

@@ -89,8 +89,13 @@ impl Eval {
         self.eval = val.eval;
         self.mate = val.mate;
     }
+
+    fn string(&self) -> String {
+        self.eval.to_string()
+    }
 }
 
+#[derive(Copy, Clone)]
 struct History {
     extensions: u16, // Mow many times extend has been called on this branch.
     // bits: trimmed, root.
@@ -104,6 +109,12 @@ impl History {
             // Set state root bit to 1.
             state: 0b0000_0010,
         }
+    }
+
+    fn extend(&self) -> Self {
+        let mut out = self;
+        out.extensions += 1;
+        out
     }
 }
 
@@ -123,22 +134,26 @@ struct Branch {
 }
 
 impl Branch {
-    fn new(leaf: &BoardState, eval: &mut Eval, magic: &Magic) -> Self {
+    fn new(
+        leaf: &BoardState, // My leaf, not leaf that made me.
+        eval: &mut Eval,
+        moov: Moov, // Moov that made me.
+        ancestry: History,
+        magic: &Magic
+    ) -> Self {
         let moovs = pieces::legal_moovs(leaf, magic);
 
         // Bubble up the top eval.
         eval.update(evaluate_pos(leaf, magic));
         let depth = eval.depth;
 
-        // for i in 0..moovs.len() {
-        //     ratings.push(Rating::new(i as usize, depth));
-        // }
-
         Self {
             moov: moov,
             // A new branch is always one away from a leaf.
             children: Fork::Leaf(*leaf),
             turn: leaf.turn(),
+            acestry: ancestry.extend(),
+            eval: eval,
         }
     }
 
@@ -146,39 +161,54 @@ impl Branch {
         moov: Moov,
         leaf: usize,
         turn: Color,
-        acestry: History,
+        ancestry: History,
         eval: Eval
     ) -> Self {
         Self {
-            //
+            moov: moov,
+            children: Fork::Leaf(leaf),
+            turn: turn,
+            ancestry: ancestry,
+            eval: eval,
         }
     }
 
-    fn extend(&mut self, magic: &Magic) -> Eval {
+    fn extend(
+        &mut self,
+        magic: &Magic,
+        branches: &mut Vec<Branch>,
+        leafs: &mut Vec<BoardState>,
+    ) -> Eval {
         match &mut self.children {
-            Fork::Branches(branches) => {
+            Fork::Branches(index, len) => {
                 // Extend top branches.
-                // If root or seed, extend all branches.
+                // If root, extend all branches.
                 // If memory not full, extend all branches.
                 // If memory full, only extend top limit branches.
-                let last = branches.len().min(BRANCH_LIMIT as usize);
+                let full: bool = false;
+                let children = index..index + len as usize;
+
+                let last = if full {
+                    branches.len().min(BRANCH_LIMIT as usize)
+                } else {
+                    branches.len()
+                };
+
+                let mut val = Eval::new();
 
                 let top_branches = 0..last;
                 for branch in top_branches {
-                    let mut val = branches.get_mut(branch).extend(magic);
-
-                    if val > self.top_fork {
-                        self.top_fork = val;
-                    }
-
-                    if val < self.bottom_fork {
-                        self.bottom_fork = val;
+                     branch_val = branches.get_mut(branch).extend(magic);
+                    if branch_val > val {
+                        val = branch_val;
                     }
                 }
+
+                sort_branches(&mut branches[children], self.turn);
+                self.eval = val;
             },
             Fork::Leaf(leaf) => {
                 // Create new branches and rank them.
-                // Get moovList of all legal moovs.
                 let moovs = leaf.moovs();
                 let moov_count = moovs.len();
                 let mut child_branches: Vec<usize> = Vec::
@@ -195,11 +225,12 @@ impl Branch {
                     child_branches.push(index);
                 }
                 self.children = Fork::Branches(child_branches);
+
+                self.eval = ;
             },
         }
-        sort_branches(&mut self.children[start..end], self.turn);
 
-        self.top_fork
+        self.eval
     }
 
     /// Store state in acestry and free children.
@@ -229,7 +260,6 @@ struct Tree {
     // The roots are ranked in branches just like other branches.
     children: u8,
     seed: BoardState,
-    eval: Eval,
 }
 
 impl Tree {
@@ -263,12 +293,18 @@ impl Tree {
         let turn = board.turn().next();
 
         for i in 0..children as usize {
-            let root_leaf = ;
-            let ancestry = History::root();
             let moov = roots_moovs.get(i);
+            let ancestry = History::root();
+
+            let root_leaf = board.from_moov(moov);
+            let eval = evaluate_pos(root_leaf, magic);
 
             let root_branch = Branch::build(
-                //
+                moov,
+                i, // i is also index of leaf in leafs.
+                turn,
+                ancestry,
+                eval,
             );
 
             branches.push(root_branch);
@@ -276,12 +312,7 @@ impl Tree {
         }
 
         // Sort all of the roots.
-        sort_branches(&mut branches[0..children as usize], turn);
-
-        let eval = branches
-            .get(0)
-            .expect("at least one moov can be made")
-            .eval;
+        sort_branches(&mut branches[0..children as usize], board.turn());
 
         Self {
             max_memory: memory,
@@ -290,7 +321,6 @@ impl Tree {
             state: state,
             children: children,
             seed: board,
-            eval: eval,
         }
     }
 
@@ -317,6 +347,19 @@ impl Tree {
     fn top_moov(&self) -> (Moov, Eval) {
         let top = self.branches.get(0).expect("has to be at least one moov");
         (top.moov, top.eval)
+    }
+
+    fn ratings_string(&self) {
+        let mut out = String::new();
+        // Loop through each root branch and append on new line.
+        for i in 0..self.children as usize {
+            let branch = self.branches.get(i).expect("jungle cruise");
+            let moov = branch.moov;
+            let eval = branch.eval;
+            out.push_str(moov.string());
+            out.push_str(eval.string());
+            out.push_str("\n");
+        }
     }
 }
 
@@ -354,7 +397,7 @@ pub fn analysis(
     let best_moov = board_state.from_moov(top_moov);
 
     if debug {
-        println!(tree.ratings_string());
+        println!("{}", tree.ratings_string());
     }
 
     Ok((best_moov, eval))
