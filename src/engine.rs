@@ -123,6 +123,7 @@ enum Fork {
     // usize is index of first child and u8 is number of children.
     Branches(usize, u8),
     Leaf(usize), // usize is the index of the leaf's boardstate.
+    Free, // Placeholder branch, empty.
 }
 
 struct Branch {
@@ -171,6 +172,22 @@ impl Branch {
             ancestry: ancestry,
             eval: eval,
         }
+    }
+
+    /// Returns the branches
+    fn children(
+        &self,
+        leafs: &Vec<BoardState>,
+        magic: &Magic
+    ) -> Vec<Branches> {
+        // Find all moovs from board.
+        let leaf = match self.children {
+            Fork::Leaf(i) => leafs[i],
+            Fork::Branches => err,
+        };
+
+        let moovs = pieces::legal_moovs(leaf, magic);
+        let mut out = Vec::<Branch>::with_capacity(count);
     }
 
     fn extend(
@@ -324,20 +341,26 @@ impl Tree {
 
     /// Extends the search tree deeper.
     fn extend(&mut self, magic: &Magic) {
+        // Consider seeing how much memory is free first then choosing
+        // how many to extend at once.
+
         // Choose a single branch to extend and get it's index.
         let branch = self.locate();
         // Get the children the branch will make.
-        let children = self.procreate(branch);
+        let children = self.branches[branch].children(self.leafs, magic);
         // Determine out how much space is needed for it to extend.
-        let size = children.size();
+        let size = children.len();
         // Determine where in branches to free space.
-        let space = self.aquire(size);
-        // Free that space in branches.
-        self.free(space);
+        let (space, terminus) = self.aquire(size);
+        // Free that space in branches if not at end of Vec.
+        if !terminus {
+            self.free(&space);
+        }
         // Tell the extended branch where index is for space.
-        self.notify(branch);
+        self.notify(branch, &space);
         // Write the new branches.
-        self.expand(children);
+        self.expand(children, &space);
+        // Update ranking and sort branches.
     }
 
     // Checks if the tree has filled the memory it alocated.
@@ -371,6 +394,11 @@ impl Tree {
             out.push_str(eval.string());
             out.push_str("\n");
         }
+    }
+
+    /// Finds a leaf branch that is valueable to extend.
+    fn locate(&self) -> usize {
+        //
     }
 }
 
