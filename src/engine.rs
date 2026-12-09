@@ -13,6 +13,14 @@ use crate::error::{Result, Error};
 
 use std::cmp::{Ordering, Reverse};
 
+// TODO: Make the search algo walk forward farther first with a moov only
+//       NNUE or updateable eval, so that fewer leafs can be storred and there
+//       is less hopping from branch to branch to increase speed.
+//       Once that is done, rank and extend and compact branches to a single
+//       eval and path to conserve memory.
+//       Use a system to prevent narrow vision so that lower branches can
+//       also be searched.
+
 // TODO: Modify GameState.
 // Reduce this to a boardstate and a hashmap of previous positions and counter
 // for 50 moov rule. Do not hash before pawn moov because that prooves that
